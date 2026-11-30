@@ -34,7 +34,10 @@ spec:
             - name: RABBITMQ_DEFAULT_USER
               value: collector
             - name: RABBITMQ_DEFAULT_PASS
-              value: collector_dev_password
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: RABBITMQ_DEFAULT_PASS
           ports:
             - containerPort: 5672
             - containerPort: 15672
