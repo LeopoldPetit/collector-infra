@@ -2,11 +2,14 @@ name: collector-catalog-api
 replicaCount: 1
 
 image:
-  repository: collector/catalog-api
-  tag: local
-  pullPolicy: Never
+  repository: europe-west1-docker.pkg.dev/cesi-projet-indiv/docker/collector-catalog-api
+  tag: v1.0.0
+  pullPolicy: IfNotPresent
 
 port: 3000
+
+migration:
+  enabled: true
 
 envFrom:
   - secretRef:
@@ -14,11 +17,11 @@ envFrom:
 
 env:
   PORT: "3000"
-  KEYCLOAK_ISSUER: "https://keycloak.localhost:8443/realms/collector-shop"
+  KEYCLOAK_ISSUER: "https://keycloak.34.62.100.77.sslip.io/realms/collector-shop"
   KEYCLOAK_JWKS_URL: "http://keycloak:8080/realms/collector-shop/protocol/openid-connect/certs"
-  CORS_ORIGIN: "https://shop.localhost:8443"
+  CORS_ORIGIN: "https://shop.34.62.100.77.sslip.io"
 
 ingress:
   enabled: true
-  host: api.localhost
-  clusterIssuer: collector-selfsigned
+  host: api.34.62.100.77.sslip.io
+  clusterIssuer: letsencrypt-prod
