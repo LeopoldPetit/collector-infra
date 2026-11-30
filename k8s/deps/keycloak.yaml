@@ -36,6 +36,11 @@ spec:
                 secretKeyRef:
                   name: deps-secrets
                   key: KC_DB_PASSWORD
+            - name: KEYCLOAK_CATALOG_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_CATALOG_CLIENT_SECRET
             - name: KC_HOSTNAME
               value: keycloak.localhost
             - name: KC_HOSTNAME_PORT
