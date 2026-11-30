@@ -21,15 +21,21 @@ spec:
             - name: KEYCLOAK_ADMIN
               value: admin
             - name: KEYCLOAK_ADMIN_PASSWORD
-              value: admin_dev_password
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_ADMIN_PASSWORD
             - name: KC_DB
               value: postgres
             - name: KC_DB_URL
-              value: jdbc:postgresql://postgres:5432/keycloak
+              value: jdbc:postgresql://10.64.0.3:5432/keycloak
             - name: KC_DB_USERNAME
-              value: collector
+              value: keycloak
             - name: KC_DB_PASSWORD
-              value: collector_dev_password
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KC_DB_PASSWORD
             - name: KC_HOSTNAME
               value: keycloak.localhost
             - name: KC_HOSTNAME_PORT
