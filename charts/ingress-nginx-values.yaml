@@ -1,0 +1,4 @@
+controller:
+  service:
+    type: LoadBalancer
+    loadBalancerIP: "34.62.100.77"

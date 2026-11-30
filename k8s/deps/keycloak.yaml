@@ -36,12 +36,17 @@ spec:
                 secretKeyRef:
                   name: deps-secrets
                   key: KC_DB_PASSWORD
+            - name: KEYCLOAK_CATALOG_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_CATALOG_CLIENT_SECRET
             - name: KC_HOSTNAME
-              value: keycloak.localhost
+              value: https://keycloak.34.62.100.77.sslip.io
             - name: KC_HOSTNAME_PORT
-              value: "8443"
+              value: "443"
             - name: KC_HOSTNAME_STRICT
-              value: "false"
+              value: "true"
             - name: KC_PROXY_HEADERS
               value: xforwarded
           ports:
@@ -70,15 +75,15 @@ kind: Ingress
 metadata:
   name: keycloak
   annotations:
-    cert-manager.io/cluster-issuer: collector-selfsigned
+    cert-manager.io/cluster-issuer: letsencrypt-prod
 spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        - keycloak.localhost
+        - keycloak.34.62.100.77.sslip.io
       secretName: keycloak-tls
   rules:
-    - host: keycloak.localhost
+    - host: keycloak.34.62.100.77.sslip.io
       http:
         paths:
           - path: /

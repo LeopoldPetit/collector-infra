@@ -92,7 +92,14 @@ helm install catalog-api charts/collector-service -f charts/values-catalog-api.y
 helm install moderation-worker charts/collector-service -f charts/values-moderation-worker.yaml
 ```
 
-Les images `collector/catalog-api:local` et `collector/moderation-worker:local` doivent être chargées avec `minikube image load`. La base doit être migrée une fois avec Prisma (`DATABASE_URL` pointant sur le Postgres du cluster, via `kubectl port-forward svc/postgres 15432:5432`).
+Les images `collector/catalog-api:local` et `collector/moderation-worker:local` doivent être chargées avec `minikube image load`. Le chart catalog-api exécute automatiquement `prisma migrate deploy` dans un Job Helm avant chaque installation ou mise à jour. Le Job utilise `DATABASE_URL` depuis le Secret Kubernetes `catalog-api-secrets` ; assurez-vous que l’ExternalSecret est synchronisé avant de lancer Helm.
+
+```bash
+helm upgrade --install catalog-api charts/collector-service \
+  -n collector --create-namespace -f charts/values-catalog-api.yaml
+helm upgrade --install moderation-worker charts/collector-service \
+  -n collector --create-namespace -f charts/values-moderation-worker.yaml
+```
 
 ### Accès
 
@@ -106,6 +113,32 @@ kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8443:443
 - Keycloak : https://keycloak.localhost:8443
 
 Le certificat est auto-signé : le navigateur affiche un avertissement à accepter.
+
+## Déploiement GKE (hôtes temporaires)
+
+Les valeurs `values-catalog-api.yaml`, `values-frontend.yaml` et `k8s/deps/keycloak.yaml` utilisent actuellement les hôtes temporaires `api.34.62.100.77.sslip.io`, `shop.34.62.100.77.sslip.io` et `keycloak.34.62.100.77.sslip.io`. L'adresse statique `34.62.100.77` est une ressource GCP facturable ; `sslip.io` est pratique pour les tests, mais ne remplace pas un domaine détenu pour une mise en production durable.
+
+```bash
+helm repo add jetstack https://charts.jetstack.io
+helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+helm repo update
+helm upgrade --install cert-manager jetstack/cert-manager --version v1.21.3 \
+  -n cert-manager --create-namespace --set crds.enabled=true \
+  -f charts/cert-manager-values.yaml --wait
+helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx --version 4.15.1 \
+  -n ingress-nginx --create-namespace -f charts/ingress-nginx-values.yaml --wait
+kubectl apply -f k8s/cert-manager/cluster-issuer-letsencrypt.yaml
+kubectl create configmap keycloak-realm -n collector \
+  --from-file=collector-shop-realm.json=realm/collector-shop-realm.json \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -n collector -f k8s/deps/keycloak.yaml
+helm upgrade --install catalog-api charts/collector-service \
+  -n collector --create-namespace -f charts/values-catalog-api.yaml --wait
+helm upgrade --install frontend charts/collector-service \
+  -n collector -f charts/values-frontend.yaml --wait
+```
+
+Le hook Helm du catalog-api lance `prisma migrate deploy` avant chaque installation ou mise à jour. Pour un realm Keycloak déjà existant, mettez aussi à jour le client `collector-frontend` afin que ses URI de redirection et son origine Web correspondent à l'hôte du frontend ; l'import du fichier realm ne modifie pas un realm déjà créé.
 
 ### Observabilité (Prometheus, Grafana, Loki)
 
