@@ -2,11 +2,12 @@ name: collector-moderation-worker
 replicaCount: 1
 
 image:
-  repository: collector/moderation-worker
-  tag: local
-  pullPolicy: Never
+  repository: europe-west1-docker.pkg.dev/collector-project-516507/docker/collector-moderation-worker
+  tag: "08e56692ff019b588725a06ac61438ffeacda7d3"
+  pullPolicy: IfNotPresent
 
 port: 0
 
-env:
-  RABBITMQ_URL: "amqp://collector:collector_dev_password@rabbitmq:5672"
+envFrom:
+  - secretRef:
+      name: moderation-worker-secrets

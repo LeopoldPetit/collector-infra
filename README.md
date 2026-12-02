@@ -116,29 +116,41 @@ Le certificat est auto-signé : le navigateur affiche un avertissement à accept
 
 ## Déploiement GKE (hôtes temporaires)
 
-Les valeurs `values-catalog-api.yaml`, `values-frontend.yaml` et `k8s/deps/keycloak.yaml` utilisent actuellement les hôtes temporaires `api.34.62.100.77.sslip.io`, `shop.34.62.100.77.sslip.io` et `keycloak.34.62.100.77.sslip.io`. L'adresse statique `34.62.100.77` est une ressource GCP facturable ; `sslip.io` est pratique pour les tests, mais ne remplace pas un domaine détenu pour une mise en production durable.
+Les valeurs GKE ciblent le projet `collector-project-516507`, le cluster `collector-cluster` en `europe-west1` et les hôtes temporaires `api.34.77.121.221.sslip.io`, `shop.34.77.121.221.sslip.io` et `keycloak.34.77.121.221.sslip.io`. L'adresse statique `34.77.121.221`, le cluster et l'instance Cloud SQL sont des ressources facturables ; `sslip.io` est pratique pour les tests, mais ne remplace pas un domaine détenu pour une mise en production durable. L'instance PostgreSQL utilise l'adresse privée `10.65.0.3` et nécessite la connectivité privée au réseau du cluster.
+
+Le compte Kubernetes `external-secrets/external-secrets` accède aux secrets Google Secret Manager par Workload Identity. Appliquez le ClusterSecretStore et les ExternalSecrets du répertoire `k8s/external-secrets/`, puis attendez leur synchronisation avant de déployer les dépendances et les services. Le broker RabbitMQ utilise `rabbitmq-password` et les connexions applicatives utilisent `rabbitmq-url`. Les mots de passe des comptes de démonstration et le secret du client Keycloak proviennent eux aussi de Secret Manager ; ils ne sont pas ceux de l'environnement local.
 
 ```bash
 helm repo add jetstack https://charts.jetstack.io
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+helm repo add external-secrets https://charts.external-secrets.io
 helm repo update
 helm upgrade --install cert-manager jetstack/cert-manager --version v1.21.3 \
   -n cert-manager --create-namespace --set crds.enabled=true \
   -f charts/cert-manager-values.yaml --wait
 helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx --version 4.15.1 \
   -n ingress-nginx --create-namespace -f charts/ingress-nginx-values.yaml --wait
+helm upgrade --install external-secrets external-secrets/external-secrets --version 2.14.0 \
+  -n external-secrets --create-namespace --wait
 kubectl apply -f k8s/cert-manager/cluster-issuer-letsencrypt.yaml
+kubectl create namespace collector --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/external-secrets/
+kubectl wait -n collector --for=condition=Ready externalsecret/catalog-api-secrets \
+  externalsecret/deps-secrets externalsecret/moderation-worker-secrets --timeout=120s
 kubectl create configmap keycloak-realm -n collector \
   --from-file=collector-shop-realm.json=realm/collector-shop-realm.json \
   --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -n collector -f k8s/deps/rabbitmq.yaml
 kubectl apply -n collector -f k8s/deps/keycloak.yaml
 helm upgrade --install catalog-api charts/collector-service \
   -n collector --create-namespace -f charts/values-catalog-api.yaml --wait
 helm upgrade --install frontend charts/collector-service \
   -n collector -f charts/values-frontend.yaml --wait
+helm upgrade --install moderation-worker charts/collector-service \
+  -n collector -f charts/values-moderation-worker.yaml --wait
 ```
 
-Le hook Helm du catalog-api lance `prisma migrate deploy` avant chaque installation ou mise à jour. Pour un realm Keycloak déjà existant, mettez aussi à jour le client `collector-frontend` afin que ses URI de redirection et son origine Web correspondent à l'hôte du frontend ; l'import du fichier realm ne modifie pas un realm déjà créé.
+Le hook Helm du catalog-api lance `prisma migrate deploy` avant chaque installation ou mise à jour. Pour un realm Keycloak déjà existant, mettez aussi à jour le client `collector-frontend` afin que ses URI de redirection et son origine Web correspondent à l'hôte du frontend ; l'import du fichier realm ne modifie pas un realm déjà créé. Les comptes de démonstration et le mode de démarrage de Keycloak restent destinés au prototype, pas à une production durable.
 
 ### Observabilité (Prometheus, Grafana, Loki)
 

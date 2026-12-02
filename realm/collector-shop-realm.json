@@ -34,8 +34,8 @@
       "bearerOnly": false,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
-      "redirectUris": ["https://shop.34.62.100.77.sslip.io/*"],
-      "webOrigins": ["https://shop.34.62.100.77.sslip.io"]
+      "redirectUris": ["https://shop.34.77.121.221.sslip.io/*"],
+      "webOrigins": ["https://shop.34.77.121.221.sslip.io"]
     }
   ],
   "users": [
@@ -45,7 +45,7 @@
       "lastName": "Demo",
       "enabled": true,
       "email": "vendeur-demo@collector.shop",
-      "credentials": [{ "type": "password", "value": "vendeur-demo", "temporary": false }],
+      "credentials": [{ "type": "password", "value": "${KEYCLOAK_SELLER_PASSWORD}", "temporary": false }],
       "realmRoles": ["vendeur"]
     },
     {
@@ -54,7 +54,7 @@
       "lastName": "Demo",
       "enabled": true,
       "email": "acheteur-demo@collector.shop",
-      "credentials": [{ "type": "password", "value": "acheteur-demo", "temporary": false }],
+      "credentials": [{ "type": "password", "value": "${KEYCLOAK_BUYER_PASSWORD}", "temporary": false }],
       "realmRoles": ["acheteur"]
     }
   ]

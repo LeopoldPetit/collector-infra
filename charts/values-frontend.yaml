@@ -2,8 +2,8 @@ name: collector-frontend
 replicaCount: 1
 
 image:
-  repository: europe-west1-docker.pkg.dev/cesi-projet-indiv/docker/collector-frontend
-  tag: domains-20261130
+  repository: europe-west1-docker.pkg.dev/collector-project-516507/docker/collector-frontend
+  tag: "f9054bc9637141be4b560e4f2c99f81da40e8fc7"
   pullPolicy: IfNotPresent
 
 port: 8080
@@ -12,5 +12,5 @@ env: {}
 
 ingress:
   enabled: true
-  host: shop.34.62.100.77.sslip.io
+  host: shop.34.77.121.221.sslip.io
   clusterIssuer: letsencrypt-prod

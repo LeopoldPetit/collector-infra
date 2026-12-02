@@ -28,7 +28,7 @@ spec:
             - name: KC_DB
               value: postgres
             - name: KC_DB_URL
-              value: jdbc:postgresql://10.64.0.3:5432/keycloak
+              value: jdbc:postgresql://10.65.0.3:5432/keycloak
             - name: KC_DB_USERNAME
               value: keycloak
             - name: KC_DB_PASSWORD
@@ -41,8 +41,18 @@ spec:
                 secretKeyRef:
                   name: deps-secrets
                   key: KEYCLOAK_CATALOG_CLIENT_SECRET
+            - name: KEYCLOAK_SELLER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_SELLER_PASSWORD
+            - name: KEYCLOAK_BUYER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_BUYER_PASSWORD
             - name: KC_HOSTNAME
-              value: https://keycloak.34.62.100.77.sslip.io
+              value: https://keycloak.34.77.121.221.sslip.io
             - name: KC_HOSTNAME_PORT
               value: "443"
             - name: KC_HOSTNAME_STRICT
@@ -80,10 +90,10 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        - keycloak.34.62.100.77.sslip.io
+        - keycloak.34.77.121.221.sslip.io
       secretName: keycloak-tls
   rules:
-    - host: keycloak.34.62.100.77.sslip.io
+    - host: keycloak.34.77.121.221.sslip.io
       http:
         paths:
           - path: /
