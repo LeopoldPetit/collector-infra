@@ -3,7 +3,7 @@ replicaCount: 1
 
 image:
   repository: europe-west1-docker.pkg.dev/collector-project-516507/docker/collector-moderation-worker
-  tag: "08e56692ff019b588725a06ac61438ffeacda7d3"
+  tag: "06c597e67f84a1139eb1eb82beee9f7b2532cc87"
   pullPolicy: IfNotPresent
 
 port: 0
