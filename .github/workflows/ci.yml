@@ -24,7 +24,7 @@ jobs:
         run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
 
       - name: Install Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
 
       - name: Lint Helm charts
         run: |
