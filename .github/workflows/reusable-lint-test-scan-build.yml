@@ -48,7 +48,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   lint-test:
@@ -103,6 +102,9 @@ jobs:
     name: Build, scan Trivy et publication
     needs: lint-test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     env:
       PUBLISH: ${{ inputs.push-image && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       IMAGE: ${{ inputs.gcp-region }}-docker.pkg.dev/${{ inputs.gcp-project-id }}/${{ inputs.artifact-repository }}/${{ inputs.image-name }}
