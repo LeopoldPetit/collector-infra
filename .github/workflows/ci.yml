@@ -1,0 +1,42 @@
+name: CI infrastructure
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: infra-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-infrastructure:
+    name: Infrastructure validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint Helm charts
+        run: |
+          for chart in charts/collector-service; do
+            helm lint "$chart"
+          done
+
+      - name: Render Helm chart
+        run: |
+          helm template catalog-api charts/collector-service \
+            -f charts/values-catalog-api.yaml > /tmp/catalog-api.yaml
+          helm template frontend charts/collector-service \
+            -f charts/values-frontend.yaml > /tmp/frontend.yaml
+          helm template moderation-worker charts/collector-service \
+            -f charts/values-moderation-worker.yaml > /tmp/moderation-worker.yaml
