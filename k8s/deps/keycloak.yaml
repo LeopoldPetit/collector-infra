@@ -52,9 +52,7 @@ spec:
                   name: deps-secrets
                   key: KEYCLOAK_BUYER_PASSWORD
             - name: KC_HOSTNAME
-              value: https://keycloak.34.77.121.221.sslip.io
-            - name: KC_HOSTNAME_PORT
-              value: "443"
+              value: keycloak.34.77.121.221.sslip.io
             - name: KC_HOSTNAME_STRICT
               value: "true"
             - name: KC_PROXY_HEADERS
