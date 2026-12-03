@@ -139,6 +139,25 @@ docker compose ps
 
 Les identifiants par défaut et comptes du realm sont des exemples **réservés au développement**. Le realm versionné contient des URI de redirection GCP, à adapter pour le frontend local. Vault n'est pas connecté aux applications par ce Compose.
 
+## Contrôles avant commit
+
+Installer Python 3 et [pipx](https://pipx.pypa.io/stable/installation/), puis,
+à la racine de ce clone :
+
+```bash
+pipx install pre-commit  # une seule fois
+pre-commit install
+pre-commit run --all-files  # contrôle manuel facultatif
+```
+
+Le hook contrôle automatiquement les fichiers indexés et bloque le commit en
+cas d'échec. Si un contrôle corrige un fichier, vérifier la correction,
+l'indexer avec `git add` et relancer le commit. Installer le hook dans chaque
+clone. Il vérifie les espaces, fins de fichier et de ligne, la syntaxe YAML,
+la taille des fichiers, les marqueurs de conflit et les clés privées ; il ne
+remplace pas les validations Helm, les tests ou la CI. Les templates Helm sont
+exclus de la vérification YAML car ils ne sont pas du YAML avant rendu.
+
 ## Déploiement GKE : prérequis et procédure
 
 Ces commandes modifient un cluster. Vérifier explicitement le projet, le contexte et l'environnement avant de les lancer ; ne pas les exécuter sur un cluster partagé sans autorisation.
