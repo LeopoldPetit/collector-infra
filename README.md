@@ -1,130 +1,154 @@
-# collector-infra
+# Collector.shop — infrastructure du prototype
 
-Infrastructure as Code du projet **Collector.shop** : environnement de développement local, charts Helm, workflows CI/CD réutilisables, configuration Vault et cert-manager.
+Compose, Kubernetes/Helm, CI/CD, sécurité et observabilité du parcours « soumettre un article → modération → catalogue public ».
 
-## Rôle dans le projet
+> **Prototype, pas prêt pour la production.** Le 2 décembre 2026, les services GKE, les certificats et des runs CI ont été vérifiés ; la pile d'observabilité n'était pas déployée. Ces constats datés ne remplacent pas une validation complète du parcours métier.
 
-Ce repo porte le **socle technique** partagé par les autres services (`collector-catalog-api`, `collector-moderation-worker`, `collector-frontend`) :
-- Environnement de développement local via Docker Compose (PostgreSQL, RabbitMQ, Keycloak, Vault)
-- Charts Helm pour le déploiement sur Kubernetes (Minikube)
-- Workflow GitHub Actions réutilisable (lint → tests → scan → build)
-- Ingress + TLS (cert-manager)
-- Stack d'observabilité (Prometheus, Grafana, Loki)
+## Architecture
 
-## Stack
+### Déploiement Kubernetes configuré
 
-| Composant | Rôle |
-|---|---|
-| Docker Compose | Environnement de dev local (Postgres, RabbitMQ, Keycloak, Vault) |
-| Helm + Kubernetes (Minikube) | Orchestration et déploiement des services |
-| Traefik / Ingress NGINX + cert-manager | Reverse proxy et HTTPS |
-| HashiCorp Vault | Gestion des secrets (aucun secret en clair dans les repos) |
-| GitHub Actions | Pipelines CI/CD réutilisables |
-| Prometheus + Grafana + Loki | Métriques et logs centralisés |
+```mermaid
+flowchart LR
+    U["Visiteur / vendeur"]
+    subgraph Edge["Entrée HTTPS"]
+        ING["Ingress NGINX<br/>TLS via cert-manager"]
+    end
+    subgraph K8S["Kubernetes — namespace collector"]
+        FE["Frontend React"]
+        API["API catalogue<br/>NestJS / Prisma"]
+        KC["Keycloak<br/>OIDC"]
+        MQ["RabbitMQ<br/>files persistantes"]
+        WK["Worker NestJS<br/>modération"]
+        JOB["Job Helm<br/>Prisma migrate deploy"]
+        SEC["Secrets Kubernetes"]
+    end
+    DB[("PostgreSQL externe<br/>Cloud SQL attendu")]
+    GSM["GCP Secret Manager"]
+    ESO["External Secrets Operator<br/>Workload Identity"]
 
-## Contenu attendu
-
+    U -->|HTTPS| ING
+    ING --> FE
+    ING --> API
+    ING --> KC
+    FE -->|HTTPS API / OIDC PKCE| ING
+    API -->|JWKS| KC
+    API -->|SQL| DB
+    KC -->|SQL| DB
+    API -->|article.submitted| MQ
+    MQ --> WK
+    WK -->|résultat| MQ
+    MQ --> API
+    JOB -->|migration SQL| DB
+    GSM --> ESO --> SEC
+    SEC -.-> API
+    SEC -.-> WK
+    SEC -.-> KC
+    SEC -.-> MQ
+    SEC -.-> JOB
 ```
-docker-compose.yml        # postgres, rabbitmq, keycloak, vault (dev)
-realm/                    # export du realm Keycloak (rôles acheteur/vendeur/admin)
-.github/workflows/        # workflow réutilisable lint-test-scan-build
-helm/
-  collector-catalog-api/
-  collector-moderation-worker/
-  collector-frontend/
-  ingress/                # Ingress + cert-manager
-  monitoring/             # kube-prometheus-stack, Loki/Promtail, dashboards Grafana
+
+- Les hôtes, adresses, tags et projet des [values](charts/values-catalog-api.yaml) et [manifests](k8s/deps/keycloak.yaml) correspondent à un environnement GCP précis : à adapter avant usage.
+- Cloud SQL, réseau privé, adresses IP, registre, IAM et Workload Identity sont des **prérequis externes** : leur création n'est pas décrite par une infrastructure provisionnée dans ce dépôt.
+- Le Job de migration copie le schéma depuis l'image API, puis installe Prisma 5.22.0 depuis npm au démarrage : accès réseau et registre nécessaires. Il s'exécute avant installation et mise à jour Helm.
+- Les fichiers Kubernetes de ce dépôt ne constituent pas une configuration Minikube prête à déployer : ils visent GCP, Secret Manager, Cloud SQL et des hôtes publics. Compose est le socle local documenté ci-dessous.
+
+### Observabilité configurée
+
+```mermaid
+flowchart LR
+    ING["Ingress NGINX<br/>métriques :10254"]
+    SM["Service + ServiceMonitor"]
+    PROM["Prometheus"]
+    POD["Logs des pods"]
+    PT["Promtail"]
+    LOKI["Loki<br/>filesystem, 1 réplica"]
+    GRAF["Grafana<br/>dashboard Collector"]
+    PROM -->|scrape| SM --> ING
+    POD --> PT --> LOKI
+    GRAF -->|requêtes| PROM
+    GRAF -->|requêtes| LOKI
 ```
 
-## Backlog (US concernées)
+Le [dashboard](charts/monitoring/dashboards/collector-shop.json) utilise les métriques Ingress et les logs, pas des métriques natives API/worker. Ses requêtes Loki ciblent le namespace `default`, tandis que les manifests GKE utilisent `collector` : les adapter et vérifier les labels avant démonstration. La configuration Grafana vise `grafana.localhost` et l'émetteur auto-signé ; elle n'est pas directement adaptée aux hôtes GKE. Alertmanager et les règles par défaut sont désactivés.
 
-- **US7** — Déploiement des services sur Minikube via Helm (charts fonctionnels, HTTPS via Ingress)
-- **US8** — Centralisation des logs et métriques (dashboard Grafana, logs dans Loki)
+### CI et promotion
 
-## Démarrage local
+```mermaid
+flowchart TD
+    PR["PR ou push main<br/>API / worker / frontend"] --> CI["Workflow réutilisable infra @main"]
+    CI --> T["npm ci<br/>lint et tests + couverture obligatoires"]
+    T --> AUD["npm audit dépendances de production<br/>high et critical"]
+    AUD --> SONAR["SonarCloud + quality gate"]
+    SONAR --> BUILD["Build image amd64 locale"]
+    BUILD --> SCAN["Trivy HIGH / CRITICAL<br/>ignore-unfixed"]
+    SCAN -->|push main seulement| PUB["Publier l'image scannée<br/>Artifact Registry : SHA et staging"]
+    SCAN -->|PR : pas de publication| END["Fin du workflow réutilisable"]
+    PUB --> END
+    REL["Release publiée"] --> ENV["Environnement GitHub prod"]
+    ENV --> CHECK["Vérifier commit ancêtre de main<br/>et image du SHA présente"]
+    CHECK --> TAG["Tags prod et version<br/>sur le digest existant"]
+    TAG -.-> DEP["Déploiement Helm : manuel,<br/>non effectué par ce workflow"]
+```
 
-```bash
+Les services appellent le workflow infra **sur `main`** ; les changements infra ne sont effectifs qu'après fusion. Pour les trois services, le quality gate Sonar précède le build et la publication. Le workflow construit et scanne une image amd64, puis pousse cette même image sans reconstruction. Les vulnérabilités sans correctif sont ignorées ; le scan ne prouve pas l'absence de CVE.
+
+Le workflow de promotion ajoute des tags mais **ne déploie pas**. Les environnements `prod` requièrent une approbation, avec contournement administrateur autorisé. Vérifier les runs et les artefacts pour chaque changement.
+
+## Contenu
+
+| Chemin                                                                                                                                                    | Contenu                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [docker-compose.yml](docker-compose.yml), [.env.example](.env.example)                                                                                    | Dépendances locales : PostgreSQL, RabbitMQ, Keycloak, Vault dev   |
+| [realm/](realm/)                                                                                                                                          | Realm, rôles, clients et comptes de démonstration Keycloak        |
+| [charts/collector-service/](charts/collector-service/)                                                                                                    | Chart générique : Deployment, Service, Ingress, migration         |
+| [charts/values-catalog-api.yaml](charts/values-catalog-api.yaml), [frontend](charts/values-frontend.yaml), [worker](charts/values-moderation-worker.yaml) | Values GCP par service                                            |
+| [k8s/deps/](k8s/deps/), [k8s/external-secrets/](k8s/external-secrets/), [k8s/cert-manager/](k8s/cert-manager/)                                            | Dépendances, injection de secrets et émetteurs TLS                |
+| [charts/monitoring/](charts/monitoring/), [k8s/monitoring/](k8s/monitoring/)                                                                              | Prometheus, Grafana, Loki, Promtail et ServiceMonitor             |
+| [.github/workflows/](.github/workflows/)                                                                                                                  | Validation infra et workflows réutilisables de build et promotion |
+| [load-tests/](load-tests/)                                                                                                                                | Scénario k6 et résultat historique                                |
+
+## Démarrage local : dépendances uniquement
+
+Prérequis : Docker et Docker Compose. Les services applicatifs sont démarrés séparément dans leurs dépôts.
+
+```sh
 cp .env.example .env
 docker compose up -d
+docker compose ps
 ```
 
-Démarre PostgreSQL, RabbitMQ, Keycloak et Vault en mode développement pour les autres services du projet.
+| Service    | Accès local                                        | Persistance                           |
+| ---------- | -------------------------------------------------- | ------------------------------------- |
+| PostgreSQL | `localhost:5432`                                   | Volume Compose `postgres_data`        |
+| RabbitMQ   | `localhost:5672`, console `http://localhost:15672` | Pas de volume dans Compose            |
+| Keycloak   | `http://localhost:8080`                            | Mode dev ; realm importé au démarrage |
+| Vault      | `http://localhost:8200`                            | Mode dev non persistant               |
 
-| Service | URL locale | Identifiants (dev) |
-|---|---|---|
-| PostgreSQL | `localhost:5432` | voir `.env` |
-| RabbitMQ (management) | http://localhost:15672 | voir `.env` |
-| Keycloak (admin console) | http://localhost:8080 | voir `.env` |
-| Vault (dev, non persistant) | http://localhost:8200 | token dans `.env` |
+Les identifiants par défaut et comptes du realm sont des exemples **réservés au développement**. Le realm versionné contient des URI de redirection GCP, à adapter pour le frontend local. Vault n'est pas connecté aux applications par ce Compose.
 
-Le realm `collector-shop` (rôles `acheteur`/`vendeur`/`admin`, clients `catalog-api` et `collector-frontend`, utilisateurs de démo) est importé automatiquement au démarrage de Keycloak depuis `realm/collector-shop-realm.json`.
+## Déploiement GKE : prérequis et procédure
 
-## Pipeline CI/CD réutilisable
+Ces commandes modifient un cluster. Vérifier explicitement le projet, le contexte et l'environnement avant de les lancer ; ne pas les exécuter sur un cluster partagé sans autorisation.
 
-`.github/workflows/reusable-lint-test-scan-build.yml` est appelé depuis les workflows des autres repos via `workflow_call` (lint → tests + couverture → `npm audit` → build image Docker → scan Trivy). Il fait échouer la CI si le lint, les tests, l'audit de dépendances ou le scan Trivy détectent un problème au-delà du seuil configuré.
+Le 2 décembre 2026, le contexte initial visait `cesi-projet-indiv` et les lectures ont été refusées. Après sélection du cluster `collector-cluster` dans `collector-project-516507`, les services et certificats étaient prêts. Toujours reconfirmer le contexte et les droits avant toute intervention.
 
-## Déploiement Kubernetes (Minikube)
+Prérequis :
 
-Prérequis : Docker (2 CPU minimum), `minikube`, `kubectl`, `helm`.
+1. Cluster GKE accessible, `kubectl` et Helm installés ; droits Kubernetes/IAM adaptés. Le projet et la région du `ClusterSecretStore` doivent correspondre au cluster réel.
+2. Adresse publique réservée, DNS et connectivité HTTP-01 pour Let's Encrypt ; modifier `charts/ingress-nginx-values.yaml`, les hôtes, le realm, les URLs frontend et l'émetteur selon l'environnement.
+3. PostgreSQL et bases applicative / Keycloak accessibles depuis le cluster ; modifier l'adresse privée Keycloak et renseigner l'URL de base applicative dans Secret Manager.
+4. Images des trois services accessibles au cluster, tags cohérents avec les values ; le frontend intègre les URLs à la construction. Les values utilisent le dépôt Artifact Registry `docker`, tandis que le workflow utilise `collector` par défaut : vérifier `GCP_ARTIFACT_REPOSITORY` et l'existence des images.
+5. External Secrets Operator et Workload Identity configurés : compte Kubernetes `external-secrets/external-secrets` autorisé à lire les secrets GCP référencés dans [k8s/external-secrets/](k8s/external-secrets/). Le dépôt ne crée ni ces secrets ni les autorisations cloud.
 
-```bash
-# 1. Cluster et Ingress
-minikube start --driver=docker --cpus=2 --memory=3072
-minikube addons enable ingress
+```sh
+kubectl config current-context
 
-# 2. cert-manager et émetteur auto-signé
-helm repo add jetstack https://charts.jetstack.io && helm repo update
-helm install cert-manager jetstack/cert-manager --version v1.21.2 \
-  --namespace cert-manager --create-namespace --set crds.enabled=true --wait
-kubectl apply -f k8s/cert-manager/cluster-issuer.yaml
-
-# 3. Dépendances (Postgres persistant, RabbitMQ, Keycloak sur Postgres)
-kubectl create configmap keycloak-realm --from-file=realm/collector-shop-realm.json
-kubectl apply -f k8s/deps/
-```
-
-Les images d'infrastructure (`postgres:16-alpine`, `rabbitmq:3-management-alpine`, `quay.io/keycloak/keycloak:24.0`) et celles de cert-manager et d'ingress-nginx doivent être disponibles dans le cluster. Sur un réseau qui intercepte TLS, les télécharger sur l'hôte puis les charger avec `minikube image load <image:tag>` (sans `@sha256` dans le nom).
-
-### Services
-
-```bash
-helm install catalog-api charts/collector-service -f charts/values-catalog-api.yaml
-helm install moderation-worker charts/collector-service -f charts/values-moderation-worker.yaml
-```
-
-Les images `collector/catalog-api:local` et `collector/moderation-worker:local` doivent être chargées avec `minikube image load`. Le chart catalog-api exécute automatiquement `prisma migrate deploy` dans un Job Helm avant chaque installation ou mise à jour. Le Job utilise `DATABASE_URL` depuis le Secret Kubernetes `catalog-api-secrets` ; assurez-vous que l’ExternalSecret est synchronisé avant de lancer Helm.
-
-```bash
-helm upgrade --install catalog-api charts/collector-service \
-  -n collector --create-namespace -f charts/values-catalog-api.yaml
-helm upgrade --install moderation-worker charts/collector-service \
-  -n collector --create-namespace -f charts/values-moderation-worker.yaml
-```
-
-### Accès
-
-Les hôtes `*.localhost` résolvent vers 127.0.0.1 dans Chrome et Firefox, sans modifier `/etc/hosts`. Exposer l'Ingress puis ouvrir les URLs avec le port 8443 :
-
-```bash
-kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8443:443
-```
-
-- API : https://api.localhost:8443/articles?status=published
-- Keycloak : https://keycloak.localhost:8443
-
-Le certificat est auto-signé : le navigateur affiche un avertissement à accepter.
-
-## Déploiement GKE (hôtes temporaires)
-
-Les valeurs GKE ciblent le projet `collector-project-516507`, le cluster `collector-cluster` en `europe-west1` et les hôtes temporaires `api.34.77.121.221.sslip.io`, `shop.34.77.121.221.sslip.io` et `keycloak.34.77.121.221.sslip.io`. L'adresse statique `34.77.121.221`, le cluster et l'instance Cloud SQL sont des ressources facturables ; `sslip.io` est pratique pour les tests, mais ne remplace pas un domaine détenu pour une mise en production durable. L'instance PostgreSQL utilise l'adresse privée `10.65.0.3` et nécessite la connectivité privée au réseau du cluster.
-
-Le compte Kubernetes `external-secrets/external-secrets` accède aux secrets Google Secret Manager par Workload Identity. Appliquez le ClusterSecretStore et les ExternalSecrets du répertoire `k8s/external-secrets/`, puis attendez leur synchronisation avant de déployer les dépendances et les services. Le broker RabbitMQ utilise `rabbitmq-password` et les connexions applicatives utilisent `rabbitmq-url`. Les mots de passe des comptes de démonstration et le secret du client Keycloak proviennent eux aussi de Secret Manager ; ils ne sont pas ceux de l'environnement local.
-
-```bash
 helm repo add jetstack https://charts.jetstack.io
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
 helm repo add external-secrets https://charts.external-secrets.io
 helm repo update
+
 helm upgrade --install cert-manager jetstack/cert-manager --version v1.21.3 \
   -n cert-manager --create-namespace --set crds.enabled=true \
   -f charts/cert-manager-values.yaml --wait
@@ -132,61 +156,99 @@ helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx --version 4.15.
   -n ingress-nginx --create-namespace -f charts/ingress-nginx-values.yaml --wait
 helm upgrade --install external-secrets external-secrets/external-secrets --version 2.14.0 \
   -n external-secrets --create-namespace --wait
+
 kubectl apply -f k8s/cert-manager/cluster-issuer-letsencrypt.yaml
 kubectl create namespace collector --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f k8s/external-secrets/
-kubectl wait -n collector --for=condition=Ready externalsecret/catalog-api-secrets \
-  externalsecret/deps-secrets externalsecret/moderation-worker-secrets --timeout=120s
+kubectl wait -n collector --for=condition=Ready \
+  externalsecret/catalog-api-secrets externalsecret/deps-secrets \
+  externalsecret/moderation-worker-secrets --timeout=120s
 kubectl create configmap keycloak-realm -n collector \
   --from-file=collector-shop-realm.json=realm/collector-shop-realm.json \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -n collector -f k8s/deps/rabbitmq.yaml
 kubectl apply -n collector -f k8s/deps/keycloak.yaml
+
 helm upgrade --install catalog-api charts/collector-service \
-  -n collector --create-namespace -f charts/values-catalog-api.yaml --wait
+  -n collector -f charts/values-catalog-api.yaml --wait
 helm upgrade --install frontend charts/collector-service \
   -n collector -f charts/values-frontend.yaml --wait
 helm upgrade --install moderation-worker charts/collector-service \
   -n collector -f charts/values-moderation-worker.yaml --wait
 ```
 
-Le hook Helm du catalog-api lance `prisma migrate deploy` avant chaque installation ou mise à jour. Pour un realm Keycloak déjà existant, mettez aussi à jour le client `collector-frontend` afin que ses URI de redirection et son origine Web correspondent à l'hôte du frontend ; l'import du fichier realm ne modifie pas un realm déjà créé. Les comptes de démonstration et le mode de démarrage de Keycloak restent destinés au prototype, pas à une production durable.
+Les versions de charts indiquées correspondent à la procédure existante ; leur disponibilité et compatibilité n'ont pas été vérifiées. Attendre la disponibilité de PostgreSQL, RabbitMQ, Keycloak et des secrets avant de valider le parcours. L'import Keycloak ne met pas à jour un realm déjà existant ; vérifier séparément ses clients, redirect URIs et rôles.
 
-### Observabilité (Prometheus, Grafana, Loki)
+### Contrôles après déploiement
 
-Prérequis : la VM Docker doit disposer d'au moins 8 Go de RAM (Docker Desktop > Settings > Resources), la stack de supervision ajoute environ 1 Go à la charge du cluster.
-
-```bash
-kubectl create namespace monitoring
-# Mot de passe Grafana généré localement, jamais versionné
-kubectl -n monitoring create secret generic grafana-admin \
-  --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -base64 24)"
-
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo add grafana https://grafana.github.io/helm-charts && helm repo update
-
-# Prometheus + Grafana (version épinglée)
-helm install kps prometheus-community/kube-prometheus-stack --version 92.9.0 \
-  -n monitoring -f charts/monitoring/kube-prometheus-stack-values.yaml --wait
-
-# Logs : Loki (mono-binaire) + Promtail
-helm install loki grafana/loki --version 7.3.0 -n monitoring -f charts/monitoring/loki-values.yaml --wait
-helm install promtail grafana/promtail --version 6.17.1 -n monitoring -f charts/monitoring/promtail-values.yaml
-
-# Métriques de l'Ingress et dashboard Grafana
-kubectl apply -f k8s/monitoring/ingress-nginx-metrics.yaml
-# Minikube : l'addon ingress-nginx n'exporte pas nginx_ingress_controller_* sans ce flag
-kubectl -n ingress-nginx patch deploy ingress-nginx-controller --type=json \
-  -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--enable-metrics=true"}]'
-kubectl -n monitoring create configmap collector-shop-dashboard \
-  --from-file=collector-shop.json=charts/monitoring/dashboards/collector-shop.json
-kubectl -n monitoring label configmap collector-shop-dashboard grafana_dashboard=1
+```sh
+kubectl -n collector get deployments,pods,services,ingress
+kubectl -n collector get externalsecrets,certificates
+kubectl -n collector rollout status deployment/collector-catalog-api
+kubectl -n collector rollout status deployment/collector-frontend
+kubectl -n collector rollout status deployment/collector-moderation-worker
+helm -n collector status catalog-api
 ```
 
-Les images (`quay.io/prometheus/prometheus`, `quay.io/prometheus-operator/*`, `docker.io/grafana/*`, `quay.io/kiwigrid/k8s-sidecar`, `docker.io/kiwigrid/k8s-sidecar`) doivent être chargées avec `minikube image load` comme les autres images.
+Ces contrôles ne prouvent pas à eux seuls la disponibilité métier. Vérifier HTTPS et certificat, puis tester la connexion vendeur, soumission, modération acceptée/rejetée et catalogue public. Ne pas afficher les valeurs des secrets dans les journaux ou la soutenance.
 
-Accès Grafana : https://grafana.localhost:8443 (après le port-forward de l'Ingress). Le dashboard « Collector.shop - Observabilité » regroupe latence, erreurs 5xx, résultats de modération et logs.
+## Observabilité : profil Minikube
 
-## Documentation liée
+Profil allégé prévu pour un cluster de test avec Ingress et cert-manager ; il nécessite les charts et images accessibles, et suffisamment de ressources.
 
-Voir le repo [`collector-docs`](https://github.com/LeopoldPetit/collector-docs) pour le plan général, l'architecture détaillée et le backlog complet du projet.
+```sh
+kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+# Créer au préalable le Secret grafana-admin dans monitoring avec les clés
+# admin-user et admin-password, sans versionner les valeurs.
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo add grafana https://grafana.github.io/helm-charts
+helm repo update
+helm upgrade --install kps prometheus-community/kube-prometheus-stack --version 92.9.0 \
+  -n monitoring -f charts/monitoring/kube-prometheus-stack-values.yaml --wait
+helm upgrade --install loki grafana/loki --version 7.3.0 \
+  -n monitoring -f charts/monitoring/loki-values.yaml --wait
+helm upgrade --install promtail grafana/promtail --version 6.17.1 \
+  -n monitoring -f charts/monitoring/promtail-values.yaml --wait
+kubectl apply -f k8s/monitoring/ingress-nginx-metrics.yaml
+kubectl -n monitoring create configmap collector-shop-dashboard \
+  --from-file=collector-shop.json=charts/monitoring/dashboards/collector-shop.json \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n monitoring label configmap collector-shop-dashboard grafana_dashboard=1 --overwrite
+```
+
+Pour l'addon Ingress Minikube, activer les métriques du contrôleur (`--enable-metrics=true`) si elles ne le sont pas. Confirmer le ServiceMonitor, les cibles Prometheus, les datasources, les labels Loki et les panneaux ; une installation de chart ne démontre pas à elle seule une collecte fonctionnelle. Promtail doit être remplacé par un agent maintenu pour un usage durable.
+
+## Validation et consignes d'évaluation
+
+Validation statique effectuée localement le 2 décembre 2026 sur `590b7db` :
+
+```sh
+docker compose --env-file .env.example -f docker-compose.yml config --quiet
+helm lint charts/collector-service
+helm template catalog-api charts/collector-service -f charts/values-catalog-api.yaml >/dev/null
+helm template frontend charts/collector-service -f charts/values-frontend.yaml >/dev/null
+helm template moderation-worker charts/collector-service -f charts/values-moderation-worker.yaml >/dev/null
+k6 inspect load-tests/articles.js
+```
+
+Résultat : commandes réussies ; Helm signale seulement l'absence facultative d'icône. Cela ne teste ni les pods, ni la migration, ni la CI distante, ni la charge.
+
+| Exigence liée à l'infra                  | État vérifié / reste à démontrer                                                                                                                                                                                       |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Orchestration ou cloud                   | Helm/Kubernetes et configuration GKE présents ; exécution effective sur environnement managé à prouver.                                                                                                                |
+| HTTPS, authentification, scan            | Ingress/cert-manager, Keycloak et Trivy configurés ; certificat, flux, rapports et autorisations effectifs à vérifier.                                                                                                 |
+| Pipeline et au moins deux types de tests | Workflows présents ; vérifier les runs des commits retenus et les preuves de tests unitaires et d'intégration dans les dépôts applicatifs. Le déploiement CI en préproduction n'est pas obligatoire pour l'évaluation. |
+| Observabilité                            | Prometheus/Grafana/Loki configurés ; montrer au moins une collecte réelle et corriger le namespace du dashboard.                                                                                                       |
+| Montée en charge                         | Script et [mesure historique](load-tests/README.md) ; adapter le scénario aux limites actuelles et lancer la démonstration sur un environnement de test.                                                               |
+| Expérimentation                          | Protocole dans [collector-docs](https://github.com/LeopoldPetit/collector-docs/blob/main/docs/04-protocole-experimentation.md) ; conserver environnement, étapes, résultats, difficultés et limites reproductibles.    |
+| Quatre indicateurs et remédiation        | [Indicateurs](https://github.com/LeopoldPetit/collector-docs/blob/main/docs/01-indicateurs-qualite-iso25010.md) et revue dans `collector-docs` : actualiser les rapports de tests, Sonar, scans et charge.             |
+
+## Écarts prioritaires avant production
+
+1. Passer Keycloak en mode production, retirer comptes et flux de démonstration, gérer les secrets et leur rotation ; limiter les accès et contrôler TLS.
+2. Garantir la livraison des messages (outbox, acquittements après traitement, retries, DLQ et idempotence) et sécuriser la lecture des articles non publiés.
+3. Ajouter probes, ressources et contextes de sécurité, NetworkPolicy, alertes, sauvegardes/restauration testées, disponibilité et stratégie de montée en charge. RabbitMQ et Loki sont mono-répliques.
+4. Vérifier la traçabilité du scan jusqu'à l'artefact publié et traiter aussi les CVE sans correctif ; valider les quality gates avant publication/promotion.
+5. Remplacer les hôtes, IP, tags et dépendances propres à l'environnement de test par une configuration par environnement ; vérifier les ressources cloud et leur coût.
+
+Les critères métier, compétences/formation et présentation dépassent ce dépôt : voir les [livrables transverses](https://github.com/LeopoldPetit/collector-docs).
