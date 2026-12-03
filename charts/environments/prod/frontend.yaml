@@ -1,0 +1,9 @@
+image:
+  tag: prod
+
+runtimeConfig:
+  apiUrl: https://api-prod.35.195.109.118.sslip.io
+  keycloakUrl: https://keycloak-prod.35.195.109.118.sslip.io
+
+ingress:
+  host: shop-prod.35.195.109.118.sslip.io

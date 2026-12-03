@@ -7,12 +7,26 @@ imagePullSecrets: []
 image:
   repository: collector/service
   tag: local
+  digest: ""
   pullPolicy: Never
 
 # 0 = pas de Service ni d'Ingress (worker)
 port: 0
 
 env: {}
+
+# Optional frontend URLs injected without rebuilding the image.
+runtimeConfig: {}
+
+serviceAccountName: ""
+
+cloudSql:
+  enabled: false
+  connectionName: ""
+
+migration:
+  enabled: false
+  runInPod: false
 
 ingress:
   enabled: false

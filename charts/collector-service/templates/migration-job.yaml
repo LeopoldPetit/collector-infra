@@ -1,4 +1,4 @@
-{{- if (get (.Values.migration | default dict) "enabled" | default false) }}
+{{- if and .Values.migration.enabled (not .Values.migration.runInPod) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -12,6 +12,9 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      {{- with .Values.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -20,33 +23,10 @@ spec:
         - name: prisma-schema
           emptyDir: {}
       initContainers:
-        - name: copy-prisma-schema
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["sh", "-c", "cp -r /app/prisma /work/"]
-          volumeMounts:
-            - name: prisma-schema
-              mountPath: /work
+        {{- include "collector-service.migrationCopy" . | nindent 8 }}
+        {{- if .Values.cloudSql.enabled }}
+        {{- include "collector-service.cloudSqlProxy" . | nindent 8 }}
+        {{- end }}
       containers:
-        - name: prisma-migrate
-          image: node:22-alpine
-          imagePullPolicy: IfNotPresent
-          command:
-            - sh
-            - -c
-            - >-
-              apk add --no-cache openssl >/dev/null &&
-              cd /tmp &&
-              npm install --silent prisma@5.22.0 &&
-              ./node_modules/.bin/prisma migrate deploy
-              --schema /work/prisma/schema.prisma
-          env:
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: catalog-api-secrets
-                  key: DATABASE_URL
-          volumeMounts:
-            - name: prisma-schema
-              mountPath: /work
+        {{- include "collector-service.migrationRun" . | nindent 8 }}
 {{- end }}

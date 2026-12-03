@@ -1,0 +1,9 @@
+{{- with .Values.runtimeConfig }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Values.name }}-runtime-config
+data:
+  runtime-config.js: |
+    window.__COLLECTOR_CONFIG__ = {{ dict "apiUrl" (required "runtimeConfig.apiUrl is required" .apiUrl) "keycloakUrl" (required "runtimeConfig.keycloakUrl is required" .keycloakUrl) | toJson }};
+{{- end }}
