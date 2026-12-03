@@ -179,6 +179,10 @@ Les contrôleurs cert-manager 1.21.3, ingress-nginx 4.15.1 et External Secrets O
 
 Le registre commun est `europe-west1-docker.pkg.dev/collector-project-stg/collector`. Les images `staging` sont publiées sur `main` ; une release approuvée retague le digest en `prod` sans reconstruction. Les URLs frontend sont injectées au démarrage par les values Helm : elles sont publiques et ne doivent contenir aucun secret.
 
+Le compte CI dispose du rôle `roles/artifactregistry.writer` sur ce registre ainsi que de la permission `artifactregistry.tags.delete`, accordée par un rôle personnalisé limité au registre. Cette permission supplémentaire est nécessaire à `gcloud artifacts docker tags add` pour déplacer un tag existant.
+
+Les comptes de déploiement Workload Identity sont autorisés pour les sujets OIDC immuables des trois dépôts et l'environnement GitHub correspondant (`staging` ou `prod`). Une modification du format des sujets OIDC ou un changement de dépôt nécessite d'adapter ces autorisations IAM.
+
 ### Initialisation des bases et des secrets
 
 Dans **chacun** des projets, sur l'instance `collector-db`, créer deux utilisateurs PostgreSQL intégrés, `catalog` et `keycloak`, avec des mots de passe distincts. Les bases `catalog` et `keycloak` existent déjà. Via Cloud SQL Studio ou une connexion administrateur sécurisée par Cloud SQL Auth Proxy, attribuer respectivement les bases aux utilisateurs afin qu'ils puissent créer leurs schémas :
