@@ -99,6 +99,18 @@ flowchart TD
 
 Les services appellent le workflow infra **sur `main`** ; les changements infra ne sont effectifs qu'après fusion. Lint, tests, audit et build/scan s'exécutent en parallèle. SonarCloud utilise la couverture produite par les tests ; son quality gate, l'audit, le lint et le scan doivent tous réussir avant la publication. Les deux checks existants restent obligatoires et synthétisent les résultats, y compris sur les PR où aucune image n'est publiée.
 
+Après fusion de ce changement dans infra, déclencher un nouveau run sur une PR de
+chaque service (API, worker et frontend), puis remplacer dans les protections de
+leur branche `main` les contrôles requis :
+
+| Ancien nom | Nouveau nom |
+| --- | --- |
+| `lint-test-scan-build / Lint, tests et couverture` | `lint-test-scan-build / Synthèse des contrôles qualité` |
+| `lint-test-scan-build / Build, scan Trivy et publication` | `lint-test-scan-build / Synthèse build, scan et publication` |
+
+Une personne autorisée à modifier les protections doit effectuer cette migration ;
+les PR peuvent rester bloquées tant que les anciens noms sont requis.
+
 L'analyse SonarCloud est désactivée si l'appelant ne fournit pas de clé de projet ; les trois services en fournissent une.
 
 Les installations npm ignorent les scripts de cycle de vie. Si le projet définit `prisma:generate`, ce script est exécuté explicitement pour le lint, les tests et SonarCloud ; les autres scripts d'installation ne sont pas exécutés. L'audit npm utilise le lockfile sans installer les dépendances.
@@ -138,6 +150,25 @@ docker compose ps
 | Vault      | `http://localhost:8200`                            | Mode dev non persistant               |
 
 Les identifiants par défaut et comptes du realm sont des exemples **réservés au développement**. Le realm versionné contient des URI de redirection GCP, à adapter pour le frontend local. Vault n'est pas connecté aux applications par ce Compose.
+
+## Contrôles avant commit
+
+Installer Python 3 et [pipx](https://pipx.pypa.io/stable/installation/), puis,
+à la racine de ce clone :
+
+```bash
+pipx install pre-commit  # une seule fois
+pre-commit install
+pre-commit run --all-files  # contrôle manuel facultatif
+```
+
+Le hook contrôle automatiquement les fichiers indexés et bloque le commit en
+cas d'échec. Si un contrôle corrige un fichier, vérifier la correction,
+l'indexer avec `git add` et relancer le commit. Installer le hook dans chaque
+clone. Il vérifie les espaces, fins de fichier et de ligne, la syntaxe YAML,
+la taille des fichiers, les marqueurs de conflit et les clés privées ; il ne
+remplace pas les validations Helm, les tests ou la CI. Les templates Helm sont
+exclus de la vérification YAML car ils ne sont pas du YAML avant rendu.
 
 ## Déploiement GKE : prérequis et procédure
 
