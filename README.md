@@ -61,7 +61,7 @@ Le realm `collector-shop` (rôles `acheteur`/`vendeur`/`admin`, clients `catalog
 
 ## Pipeline CI/CD réutilisable
 
-`.github/workflows/reusable-lint-test-scan-build.yml` est appelé depuis les workflows des autres repos via `workflow_call` (lint → tests + couverture → `npm audit` → build image Docker → scan Trivy). Il fait échouer la CI si le lint, les tests, l'audit de dépendances ou le scan Trivy détectent un problème au-delà du seuil configuré.
+`.github/workflows/reusable-lint-test-scan-build.yml` est appelé depuis les workflows des autres repos via `workflow_call` (lint → tests + couverture → `npm audit` → build amd64 → scan Trivy). Sur `main`, la CI pousse vers Artifact Registry l'image locale déjà scannée sous le SHA du commit, puis ajoute `staging` au même artefact ; elle ne reconstruit pas l'image et ne publie pas d'image arm64. La CI échoue si le lint, les tests, l'audit, SonarCloud ou le scan Trivy dépassent leurs seuils.
 
 ## Déploiement Kubernetes (Minikube)
 
