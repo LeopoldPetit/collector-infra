@@ -66,7 +66,10 @@ jobs:
           cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
 
       - name: Installer les dépendances
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Générer le client Prisma si configuré
+        run: npm run prisma:generate --if-present
 
       - name: Linter
         run: npm run lint
@@ -87,7 +90,10 @@ jobs:
           cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
 
       - name: Installer les dépendances
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Générer le client Prisma si configuré
+        run: npm run prisma:generate --if-present
 
       - name: Tests avec couverture
         run: npm test -- --coverage
@@ -119,9 +125,6 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
 
-      - name: Installer les dépendances
-        run: npm ci
-
       - name: Audit npm
         run: npm audit --omit=dev --audit-level=high
 
@@ -152,7 +155,11 @@ jobs:
 
       - name: Installer les dépendances
         if: inputs.sonar-project-key != ''
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Générer le client Prisma si configuré
+        if: inputs.sonar-project-key != ''
+        run: npm run prisma:generate --if-present
 
       - name: Télécharger la couverture
         if: inputs.sonar-project-key != ''

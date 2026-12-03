@@ -101,6 +101,8 @@ Les services appellent le workflow infra **sur `main`** ; les changements infra 
 
 L'analyse SonarCloud est désactivée si l'appelant ne fournit pas de clé de projet ; les trois services en fournissent une.
 
+Les installations npm ignorent les scripts de cycle de vie. Si le projet définit `prisma:generate`, ce script est exécuté explicitement pour le lint, les tests et SonarCloud ; les autres scripts d'installation ne sont pas exécutés. L'audit npm utilise le lockfile sans installer les dépendances.
+
 Sur un push `main`, l'image amd64 scannée est transférée entre les jobs, vérifiée puis publiée sans reconstruction sous les tags SHA et `staging`. Ce transfert et les installations npm supplémentaires consomment du temps et des ressources. Les vulnérabilités sans correctif sont ignorées ; le scan ne prouve pas l'absence de CVE.
 
 Le workflow de promotion ajoute des tags mais **ne déploie pas**. Les environnements `prod` requièrent une approbation, avec contournement administrateur autorisé. Vérifier les runs et les artefacts pour chaque changement.
