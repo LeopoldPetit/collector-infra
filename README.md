@@ -77,21 +77,33 @@ Le [dashboard](charts/monitoring/dashboards/collector-shop.json) utilise les mé
 ```mermaid
 flowchart TD
     PR["PR ou push main<br/>API / worker / frontend"] --> CI["Workflow réutilisable infra @main"]
-    CI --> T["npm ci<br/>lint et tests + couverture obligatoires"]
-    T --> AUD["npm audit dépendances de production<br/>high et critical"]
-    AUD --> SONAR["SonarCloud + quality gate"]
-    SONAR --> BUILD["Build image amd64 locale"]
-    BUILD --> SCAN["Trivy HIGH / CRITICAL<br/>ignore-unfixed"]
-    SCAN -->|push main seulement| PUB["Publier l'image scannée<br/>Artifact Registry : SHA et staging"]
-    SCAN -->|PR : pas de publication| END["Fin du workflow réutilisable"]
-    PUB --> END
+    CI --> LINT["Lint"]
+    CI --> TEST["Tests + couverture"]
+    CI --> AUD["npm audit production<br/>high et critical"]
+    CI --> SCAN["Build amd64 → Trivy<br/>HIGH / CRITICAL, ignore-unfixed"]
+    TEST --> SONAR["SonarCloud + quality gate"]
+    LINT --> QUALITY["Check qualité requis"]
+    TEST --> QUALITY
+    AUD --> QUALITY
+    SONAR --> QUALITY
+    QUALITY --> PUB["Publication staging<br/>push main uniquement"]
+    SCAN --> PUB
+    QUALITY --> CHECKCI["Check build / scan / publication requis"]
+    SCAN --> CHECKCI
+    PUB --> CHECKCI
     REL["Release publiée"] --> ENV["Environnement GitHub prod"]
     ENV --> CHECK["Vérifier commit ancêtre de main<br/>et image du SHA présente"]
     CHECK --> TAG["Tags prod et version<br/>sur le digest existant"]
     TAG -.-> DEP["Déploiement Helm : manuel,<br/>non effectué par ce workflow"]
 ```
 
-Les services appellent le workflow infra **sur `main`** ; les changements infra ne sont effectifs qu'après fusion. Pour les trois services, le quality gate Sonar précède le build et la publication. Le workflow construit et scanne une image amd64, puis pousse cette même image sans reconstruction. Les vulnérabilités sans correctif sont ignorées ; le scan ne prouve pas l'absence de CVE.
+Les services appellent le workflow infra **sur `main`** ; les changements infra ne sont effectifs qu'après fusion. Lint, tests, audit et build/scan s'exécutent en parallèle. SonarCloud utilise la couverture produite par les tests ; son quality gate, l'audit, le lint et le scan doivent tous réussir avant la publication. Les deux checks existants restent obligatoires et synthétisent les résultats, y compris sur les PR où aucune image n'est publiée.
+
+L'analyse SonarCloud est désactivée si l'appelant ne fournit pas de clé de projet ; les trois services en fournissent une.
+
+Les installations npm ignorent les scripts de cycle de vie. Si le projet définit `prisma:generate`, ce script est exécuté explicitement pour le lint, les tests et SonarCloud ; les autres scripts d'installation ne sont pas exécutés. L'audit npm utilise le lockfile sans installer les dépendances.
+
+Sur un push `main`, l'image amd64 scannée est transférée entre les jobs, vérifiée puis publiée sans reconstruction sous les tags SHA et `staging`. Ce transfert et les installations npm supplémentaires consomment du temps et des ressources. Les vulnérabilités sans correctif sont ignorées ; le scan ne prouve pas l'absence de CVE.
 
 Le workflow de promotion ajoute des tags mais **ne déploie pas**. Les environnements `prod` requièrent une approbation, avec contournement administrateur autorisé. Vérifier les runs et les artefacts pour chaque changement.
 

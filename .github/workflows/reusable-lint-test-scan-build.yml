@@ -50,16 +50,14 @@ permissions:
   contents: read
 
 jobs:
-  lint-test:
-    name: Lint, tests et couverture
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -68,16 +66,107 @@ jobs:
           cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
 
       - name: Installer les dépendances
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Générer le client Prisma si configuré
+        run: npm run prisma:generate --if-present
 
       - name: Linter
         run: npm run lint
 
+  tests:
+    name: Tests et couverture
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - name: Installer les dépendances
+        run: npm ci --ignore-scripts
+
+      - name: Générer le client Prisma si configuré
+        run: npm run prisma:generate --if-present
+
       - name: Tests avec couverture
         run: npm test -- --coverage
 
+      - name: Vérifier le rapport LCOV
+        if: inputs.sonar-project-key != ''
+        run: test -s coverage/lcov.info
+
+      - name: Upload couverture
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-${{ inputs.image-name }}
+          path: ${{ inputs.working-directory }}/coverage
+          if-no-files-found: ${{ inputs.sonar-project-key != '' && 'error' || 'ignore' }}
+          retention-days: 14
+
+  audit:
+    name: Audit npm
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
       - name: Audit npm
         run: npm audit --omit=dev --audit-level=high
+
+  sonar:
+    name: SonarCloud et quality gate
+    needs: tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Analyse SonarCloud désactivée
+        if: inputs.sonar-project-key == ''
+        run: echo "Aucune clé de projet SonarCloud fournie ; analyse désactivée."
+        working-directory: .
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: inputs.sonar-project-key != ''
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: inputs.sonar-project-key != ''
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - name: Installer les dépendances
+        if: inputs.sonar-project-key != ''
+        run: npm ci --ignore-scripts
+
+      - name: Générer le client Prisma si configuré
+        if: inputs.sonar-project-key != ''
+        run: npm run prisma:generate --if-present
+
+      - name: Télécharger la couverture
+        if: inputs.sonar-project-key != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: coverage-${{ inputs.image-name }}
+          path: ${{ inputs.working-directory }}/coverage
 
       - name: Analyser SonarCloud
         if: inputs.sonar-project-key != ''
@@ -85,29 +174,36 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
+          projectBaseDir: ${{ inputs.working-directory }}
           args: >
             -Dsonar.projectKey=${{ inputs.sonar-project-key }}
             -Dsonar.qualitygate.wait=true
 
-      - name: Upload couverture
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: coverage-${{ inputs.image-name }}
-          path: ${{ inputs.working-directory }}/coverage
-          if-no-files-found: ignore
-          retention-days: 14
-
-  build-scan:
-    name: Build, scan Trivy et publication
-    needs: lint-test
+  lint-test:
+    name: Lint, tests et couverture
+    if: always()
+    needs: [lint, tests, audit, sonar]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
+    steps:
+      - name: Vérifier les contrôles qualité
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.tests.result }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          SONAR_RESULT: ${{ needs.sonar.result }}
+        run: |
+          for result in "$LINT_RESULT" "$TEST_RESULT" "$AUDIT_RESULT" "$SONAR_RESULT"; do
+            if [ "$result" != success ]; then
+              echo "::error::Un contrôle qualité a échoué ou n'a pas été exécuté : $result"
+              exit 1
+            fi
+          done
+
+  image-scan:
+    name: Build amd64 et scan Trivy
+    runs-on: ubuntu-latest
     env:
       PUBLISH: ${{ inputs.push-image && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      IMAGE: ${{ inputs.gcp-region }}-docker.pkg.dev/${{ inputs.gcp-project-id }}/${{ inputs.artifact-repository }}/${{ inputs.image-name }}
       LOCAL_IMAGE: collector-ci:${{ github.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -139,6 +235,60 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
 
+      - name: Préparer l'image scannée
+        if: env.PUBLISH == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/scanned-image"
+          docker save "$LOCAL_IMAGE" -o "$RUNNER_TEMP/scanned-image/image.tar"
+          docker image inspect "$LOCAL_IMAGE" --format '{{.Id}}' > "$RUNNER_TEMP/scanned-image/image-id"
+
+      - name: Transférer l'image scannée
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scanned-image-${{ inputs.image-name }}
+          path: ${{ runner.temp }}/scanned-image
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Publication staging
+    needs: [lint-test, image-scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISH: ${{ inputs.push-image && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      IMAGE: ${{ inputs.gcp-region }}-docker.pkg.dev/${{ inputs.gcp-project-id }}/${{ inputs.artifact-repository }}/${{ inputs.image-name }}
+      LOCAL_IMAGE: collector-ci:${{ github.sha }}
+    steps:
+      - name: Publication désactivée pour ce run
+        if: env.PUBLISH != 'true'
+        run: echo "Aucune image publiée ; publication réservée aux pushs sur main."
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.PUBLISH == 'true'
+
+      - name: Télécharger l'image scannée
+        if: env.PUBLISH == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scanned-image-${{ inputs.image-name }}
+          path: ${{ runner.temp }}/scanned-image
+
+      - name: Charger et vérifier l'image scannée
+        if: env.PUBLISH == 'true'
+        run: |
+          docker load -i "$RUNNER_TEMP/scanned-image/image.tar"
+          EXPECTED_ID=$(cat "$RUNNER_TEMP/scanned-image/image-id")
+          ACTUAL_ID=$(docker image inspect "$LOCAL_IMAGE" --format '{{.Id}}')
+          if [ "$ACTUAL_ID" != "$EXPECTED_ID" ]; then
+            echo "::error::L'image chargée ne correspond pas à l'image scannée"
+            exit 1
+          fi
+
       - name: Authentifier GCP
         if: env.PUBLISH == 'true'
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
@@ -163,3 +313,22 @@ jobs:
       - name: Tag staging
         if: env.PUBLISH == 'true'
         run: gcloud artifacts docker tags add "$IMAGE:${{ github.sha }}" "$IMAGE:staging"
+
+  build-scan:
+    name: Build, scan Trivy et publication
+    if: always()
+    needs: [lint-test, image-scan, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier les contrôles et la publication
+        env:
+          QUALITY_RESULT: ${{ needs.lint-test.result }}
+          IMAGE_RESULT: ${{ needs.image-scan.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: |
+          for result in "$QUALITY_RESULT" "$IMAGE_RESULT" "$PUBLISH_RESULT"; do
+            if [ "$result" != success ]; then
+              echo "::error::Un contrôle ou la publication a échoué ou n'a pas été exécuté : $result"
+              exit 1
+            fi
+          done
