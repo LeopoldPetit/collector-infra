@@ -2,7 +2,7 @@
 
 Compose, Kubernetes/Helm, CI/CD, sécurité et observabilité du parcours « soumettre un article → modération → catalogue public ».
 
-> **Prototype, pas prêt pour la production.** Le 2 décembre 2026, les services GKE, les certificats et des runs CI ont été vérifiés ; la pile d'observabilité n'était pas déployée. Ces constats datés ne remplacent pas une validation complète du parcours métier.
+> **Prototype, pas prêt pour la production.** La migration vers les projets `collector-project-stg` et `collector-project-prod` est en cours : images et versions de secrets restent à publier, et la CI ainsi que le parcours métier doivent être validés. Keycloak utilise le mode développement et des comptes de démonstration.
 
 ## Architecture
 
@@ -14,13 +14,13 @@ flowchart LR
     subgraph Edge["Entrée HTTPS"]
         ING["Ingress NGINX<br/>TLS via cert-manager"]
     end
-    subgraph K8S["Kubernetes — namespace collector"]
+    subgraph K8S["GKE partagé — namespace par environnement"]
         FE["Frontend React"]
         API["API catalogue<br/>NestJS / Prisma"]
         KC["Keycloak<br/>OIDC"]
         MQ["RabbitMQ<br/>files persistantes"]
         WK["Worker NestJS<br/>modération"]
-        JOB["Job Helm<br/>Prisma migrate deploy"]
+        JOB["Init container API<br/>Prisma migrate deploy"]
         SEC["Secrets Kubernetes"]
     end
     DB[("PostgreSQL externe<br/>Cloud SQL attendu")]
@@ -48,9 +48,9 @@ flowchart LR
     SEC -.-> JOB
 ```
 
-- Les hôtes, adresses, tags et projet des [values](charts/values-catalog-api.yaml) et [manifests](k8s/deps/keycloak.yaml) correspondent à un environnement GCP précis : à adapter avant usage.
-- Cloud SQL, réseau privé, adresses IP, registre, IAM et Workload Identity sont des **prérequis externes** : leur création n'est pas décrite par une infrastructure provisionnée dans ce dépôt.
-- Le Job de migration copie le schéma depuis l'image API, puis installe Prisma 5.22.0 depuis npm au démarrage : accès réseau et registre nécessaires. Il s'exécute avant installation et mise à jour Helm.
+- Les [values](charts/values-catalog-api.yaml) et les [overlays](k8s/environments/) ciblent deux environnements : `collector-stg` et `collector-prod`, dans un cluster situé dans le projet de production. Cet hébergement partagé ne garantit pas une isolation forte.
+- Le registre est dans `collector-project-stg` ; chaque projet dispose de sa propre instance Cloud SQL et de ses propres secrets. Les ressources cloud, IAM et Workload Identity sont des **prérequis externes**, non provisionnés par ce dépôt.
+- La migration copie le schéma depuis l'image API et installe Prisma 5.22.0 depuis npm dans un init container au démarrage : accès réseau et registre nécessaires.
 - Les fichiers Kubernetes de ce dépôt ne constituent pas une configuration Minikube prête à déployer : ils visent GCP, Secret Manager, Cloud SQL et des hôtes publics. Compose est le socle local documenté ci-dessous.
 
 ### Observabilité configurée
@@ -94,7 +94,8 @@ flowchart TD
     REL["Release publiée"] --> ENV["Environnement GitHub prod"]
     ENV --> CHECK["Vérifier commit ancêtre de main<br/>et image du SHA présente"]
     CHECK --> TAG["Tags prod et version<br/>sur le digest existant"]
-    TAG -.-> DEP["Déploiement Helm : manuel,<br/>non effectué par ce workflow"]
+    PUB --> STG["Soumission Helm staging<br/>par digest"]
+    TAG --> DEP["Soumission Helm production<br/>par le même digest"]
 ```
 
 Les services appellent le workflow infra **sur `main`** ; les changements infra ne sont effectifs qu'après fusion. Lint, tests, audit et build/scan s'exécutent en parallèle. SonarCloud utilise la couverture produite par les tests ; son quality gate, l'audit, le lint et le scan doivent tous réussir avant la publication. Les deux checks existants restent obligatoires et synthétisent les résultats, y compris sur les PR où aucune image n'est publiée.
@@ -117,7 +118,7 @@ Les installations npm ignorent les scripts de cycle de vie. Si le projet défini
 
 Sur un push `main`, l'image amd64 scannée est transférée entre les jobs, vérifiée puis publiée sans reconstruction sous les tags SHA et `staging`. Ce transfert et les installations npm supplémentaires consomment du temps et des ressources. Les vulnérabilités sans correctif sont ignorées ; le scan ne prouve pas l'absence de CVE.
 
-Le workflow de promotion ajoute des tags mais **ne déploie pas**. Les environnements `prod` requièrent une approbation, avec contournement administrateur autorisé. Vérifier les runs et les artefacts pour chaque changement.
+Les workflows soumettent les déploiements par digest, sans attendre la disponibilité des pods : le cluster peut être arrêté hors horaires. La réussite du job ne prouve donc pas que le service fonctionne. Les environnements `prod` requièrent une approbation, avec contournement administrateur autorisé. Vérifier les runs et les artefacts pour chaque changement.
 
 ## Contenu
 
@@ -172,65 +173,49 @@ exclus de la vérification YAML car ils ne sont pas du YAML avant rendu.
 
 ## Déploiement GKE : prérequis et procédure
 
-Ces commandes modifient un cluster. Vérifier explicitement le projet, le contexte et l'environnement avant de les lancer ; ne pas les exécuter sur un cluster partagé sans autorisation.
+Le cluster zonal `collector-cluster` se trouve dans `collector-project-prod`, zone `europe-west1-b`. Le contexte est `gke_collector-project-prod_europe-west1-b_collector-cluster`. Les commandes ci-dessous modifient ce cluster : vérifier le contexte et les droits avant intervention.
 
-Le 2 décembre 2026, le contexte initial visait `cesi-projet-indiv` et les lectures ont été refusées. Après sélection du cluster `collector-cluster` dans `collector-project-516507`, les services et certificats étaient prêts. Toujours reconfirmer le contexte et les droits avant toute intervention.
+Les contrôleurs cert-manager 1.21.3, ingress-nginx 4.15.1 et External Secrets Operator 2.14.0 ainsi que les identités IAM et les deux instances Cloud SQL sont des prérequis déjà provisionnés hors de ce dépôt. Les overlays [staging](k8s/environments/stg/) et [production](k8s/environments/prod/) configurent chacun un `SecretStore` dans son namespace. Ne pas appliquer directement l'ancien [ClusterSecretStore](k8s/external-secrets/cluster-secret-store.yaml) ni l'ancien [manifest Keycloak](k8s/deps/keycloak.yaml), qui visent une autre infrastructure.
 
-Prérequis :
+Le registre commun est `europe-west1-docker.pkg.dev/collector-project-stg/collector`. Les images `staging` sont publiées sur `main` ; une release approuvée retague le digest en `prod` sans reconstruction. Les URLs frontend sont injectées au démarrage par les values Helm : elles sont publiques et ne doivent contenir aucun secret.
 
-1. Cluster GKE accessible, `kubectl` et Helm installés ; droits Kubernetes/IAM adaptés. Le projet et la région du `ClusterSecretStore` doivent correspondre au cluster réel.
-2. Adresse publique réservée, DNS et connectivité HTTP-01 pour Let's Encrypt ; modifier `charts/ingress-nginx-values.yaml`, les hôtes, le realm, les URLs frontend et l'émetteur selon l'environnement.
-3. PostgreSQL et bases applicative / Keycloak accessibles depuis le cluster ; modifier l'adresse privée Keycloak et renseigner l'URL de base applicative dans Secret Manager.
-4. Images des trois services accessibles au cluster, tags cohérents avec les values ; le frontend intègre les URLs à la construction. Les values utilisent le dépôt Artifact Registry `docker`, tandis que le workflow utilise `collector` par défaut : vérifier `GCP_ARTIFACT_REPOSITORY` et l'existence des images.
-5. External Secrets Operator et Workload Identity configurés : compte Kubernetes `external-secrets/external-secrets` autorisé à lire les secrets GCP référencés dans [k8s/external-secrets/](k8s/external-secrets/). Le dépôt ne crée ni ces secrets ni les autorisations cloud.
+### Initialisation des bases et des secrets
 
-```sh
-kubectl config current-context
+Dans **chacun** des projets, sur l'instance `collector-db`, créer deux utilisateurs PostgreSQL intégrés, `catalog` et `keycloak`, avec des mots de passe distincts. Les bases `catalog` et `keycloak` existent déjà. Via Cloud SQL Studio ou une connexion administrateur sécurisée par Cloud SQL Auth Proxy, attribuer respectivement les bases aux utilisateurs afin qu'ils puissent créer leurs schémas :
 
-helm repo add jetstack https://charts.jetstack.io
-helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-helm repo add external-secrets https://charts.external-secrets.io
-helm repo update
-
-helm upgrade --install cert-manager jetstack/cert-manager --version v1.21.3 \
-  -n cert-manager --create-namespace --set crds.enabled=true \
-  -f charts/cert-manager-values.yaml --wait
-helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx --version 4.15.1 \
-  -n ingress-nginx --create-namespace -f charts/ingress-nginx-values.yaml --wait
-helm upgrade --install external-secrets external-secrets/external-secrets --version 2.14.0 \
-  -n external-secrets --create-namespace --wait
-
-kubectl apply -f k8s/cert-manager/cluster-issuer-letsencrypt.yaml
-kubectl create namespace collector --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f k8s/external-secrets/
-kubectl wait -n collector --for=condition=Ready \
-  externalsecret/catalog-api-secrets externalsecret/deps-secrets \
-  externalsecret/moderation-worker-secrets --timeout=120s
-kubectl create configmap keycloak-realm -n collector \
-  --from-file=collector-shop-realm.json=realm/collector-shop-realm.json \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -n collector -f k8s/deps/rabbitmq.yaml
-kubectl apply -n collector -f k8s/deps/keycloak.yaml
-
-helm upgrade --install catalog-api charts/collector-service \
-  -n collector -f charts/values-catalog-api.yaml --wait
-helm upgrade --install frontend charts/collector-service \
-  -n collector -f charts/values-frontend.yaml --wait
-helm upgrade --install moderation-worker charts/collector-service \
-  -n collector -f charts/values-moderation-worker.yaml --wait
+```sql
+ALTER DATABASE catalog OWNER TO catalog;
+ALTER DATABASE keycloak OWNER TO keycloak;
 ```
 
-Les versions de charts indiquées correspondent à la procédure existante ; leur disponibilité et compatibilité n'ont pas été vérifiées. Attendre la disponibilité de PostgreSQL, RabbitMQ, Keycloak et des secrets avant de valider le parcours. L'import Keycloak ne met pas à jour un realm déjà existant ; vérifier séparément ses clients, redirect URIs et rôles.
+Dans Secret Manager, ajouter une version **activée** à chacun des secrets ci-dessous, séparément dans chaque projet. Saisir les valeurs dans la console sécurisée, jamais dans le dépôt, le chat ou une commande shell. Utiliser des mots de passe différents entre environnements. Le mot de passe de l'utilisateur `catalog` doit être encodé en pourcentage dans l'URL PostgreSQL ; celui de RabbitMQ doit l'être dans l'URL AMQP.
+
+| Secret | Valeur |
+| --- | --- |
+| `catalog-database-url` | `postgresql://catalog:<mot-de-passe-encodé>@127.0.0.1:5432/catalog?schema=public` |
+| `rabbitmq-url` | `amqp://collector:<mot-de-passe-encodé>@rabbitmq:5672` ; même mot de passe que `rabbitmq-password` |
+| `keycloak-admin-password` | Mot de passe administrateur Keycloak |
+| `keycloak-db-password` | Mot de passe PostgreSQL de l'utilisateur `keycloak` |
+| `rabbitmq-password` | Mot de passe de l'utilisateur RabbitMQ `collector` |
+| `keycloak-catalog-client-secret` | Secret du client Keycloak catalogue |
+| `keycloak-seller-password` | Mot de passe du compte de démonstration vendeur |
+| `keycloak-buyer-password` | Mot de passe du compte de démonstration acheteur |
+
+RabbitMQ conserve ses utilisateurs dans son volume : changer le secret seul ne modifie pas un utilisateur déjà créé. L'import Keycloak n'actualise pas non plus un realm existant ; une rotation nécessite une procédure coordonnée.
+
+Après création des secrets et publication des images, contrôler les ressources de chaque namespace. Les proxies SQL utilisent `127.0.0.1:5432` pour PostgreSQL et une sonde HTTP distincte ; l'identité Kubernetes `cloud-sql` est liée à une identité du projet de la base correspondante. Les tâches Cloud Scheduler mettent le pool GKE et les instances SQL en marche de 8 h 30 à 16 h 30 du lundi au vendredi, heure de Paris ; le stockage, l'IP et d'autres ressources restent facturables en dehors de ces heures. Surveiller les coûts manuellement : aucun plafond automatique n'est garanti.
 
 ### Contrôles après déploiement
 
 ```sh
-kubectl -n collector get deployments,pods,services,ingress
-kubectl -n collector get externalsecrets,certificates
-kubectl -n collector rollout status deployment/collector-catalog-api
-kubectl -n collector rollout status deployment/collector-frontend
-kubectl -n collector rollout status deployment/collector-moderation-worker
-helm -n collector status catalog-api
+context=gke_collector-project-prod_europe-west1-b_collector-cluster
+for ns in collector-stg collector-prod; do
+  kubectl --context="$context" -n "$ns" get deployments,pods,services,ingress
+  kubectl --context="$context" -n "$ns" get externalsecrets,certificates
+  kubectl --context="$context" -n "$ns" rollout status deployment/collector-catalog-api
+  kubectl --context="$context" -n "$ns" rollout status deployment/collector-frontend
+  kubectl --context="$context" -n "$ns" rollout status deployment/collector-moderation-worker
+done
 ```
 
 Ces contrôles ne prouvent pas à eux seuls la disponibilité métier. Vérifier HTTPS et certificat, puis tester la connexion vendeur, soumission, modération acceptée/rejetée et catalogue public. Ne pas afficher les valeurs des secrets dans les journaux ou la soutenance.

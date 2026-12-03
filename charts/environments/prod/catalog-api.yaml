@@ -1,0 +1,12 @@
+image:
+  tag: prod
+
+cloudSql:
+  connectionName: collector-project-prod:europe-west1:collector-db
+
+env:
+  KEYCLOAK_ISSUER: https://keycloak-prod.35.195.109.118.sslip.io/realms/collector-shop
+  CORS_ORIGIN: https://shop-prod.35.195.109.118.sslip.io
+
+ingress:
+  host: api-prod.35.195.109.118.sslip.io

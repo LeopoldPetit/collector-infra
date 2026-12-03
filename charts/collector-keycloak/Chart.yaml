@@ -1,0 +1,6 @@
+apiVersion: v2
+name: collector-keycloak
+description: Keycloak Collector avec connexion Cloud SQL
+type: application
+version: 0.1.0
+appVersion: "24.0"

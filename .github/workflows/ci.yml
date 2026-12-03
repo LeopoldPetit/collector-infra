@@ -28,9 +28,12 @@ jobs:
 
       - name: Lint Helm charts
         run: |
-          for chart in charts/collector-service; do
-            helm lint "$chart"
-          done
+          helm lint charts/collector-service
+          helm lint charts/collector-keycloak \
+            --set-file realm=realm/collector-shop-realm.json \
+            --set frontendUrl=https://example.com \
+            --set host=example.com \
+            --set cloudSqlConnectionName=project:region:instance
 
       - name: Render Helm chart
         run: |
@@ -40,3 +43,18 @@ jobs:
             -f charts/values-frontend.yaml > /tmp/frontend.yaml
           helm template moderation-worker charts/collector-service \
             -f charts/values-moderation-worker.yaml > /tmp/moderation-worker.yaml
+          for service in catalog-api frontend moderation-worker; do
+            helm template "$service" charts/collector-service \
+              -f "charts/values-$service.yaml" \
+              -f "charts/environments/prod/$service.yaml" > /dev/null
+          done
+          helm template keycloak charts/collector-keycloak \
+            --set-file realm=realm/collector-shop-realm.json \
+            --set frontendUrl=https://example.com \
+            --set host=example.com \
+            --set cloudSqlConnectionName=project:region:instance > /dev/null
+
+      - name: Render environment manifests
+        run: |
+          kubectl kustomize k8s/environments/stg > /dev/null
+          kubectl kustomize k8s/environments/prod > /dev/null

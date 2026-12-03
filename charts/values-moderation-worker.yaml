@@ -2,9 +2,9 @@ name: collector-moderation-worker
 replicaCount: 1
 
 image:
-  repository: europe-west1-docker.pkg.dev/collector-project-516507/docker/collector-moderation-worker
-  tag: "06c597e67f84a1139eb1eb82beee9f7b2532cc87"
-  pullPolicy: IfNotPresent
+  repository: europe-west1-docker.pkg.dev/collector-project-stg/collector/collector-moderation-worker
+  tag: staging
+  pullPolicy: Always
 
 port: 0
 

@@ -2,15 +2,19 @@ name: collector-frontend
 replicaCount: 1
 
 image:
-  repository: europe-west1-docker.pkg.dev/collector-project-516507/docker/collector-frontend
-  tag: "f9054bc9637141be4b560e4f2c99f81da40e8fc7"
-  pullPolicy: IfNotPresent
+  repository: europe-west1-docker.pkg.dev/collector-project-stg/collector/collector-frontend
+  tag: staging
+  pullPolicy: Always
 
 port: 8080
 
 env: {}
 
+runtimeConfig:
+  apiUrl: https://api-stg.35.195.109.118.sslip.io
+  keycloakUrl: https://keycloak-stg.35.195.109.118.sslip.io
+
 ingress:
   enabled: true
-  host: shop.34.77.121.221.sslip.io
+  host: shop-stg.35.195.109.118.sslip.io
   clusterIssuer: letsencrypt-prod

@@ -2,14 +2,20 @@ name: collector-catalog-api
 replicaCount: 1
 
 image:
-  repository: europe-west1-docker.pkg.dev/collector-project-516507/docker/collector-catalog-api
-  tag: "666882b24ad606b67c052c0def3cab7ee33a8757"
-  pullPolicy: IfNotPresent
+  repository: europe-west1-docker.pkg.dev/collector-project-stg/collector/collector-catalog-api
+  tag: staging
+  pullPolicy: Always
 
 port: 3000
 
 migration:
   enabled: true
+  runInPod: true
+
+serviceAccountName: cloud-sql
+cloudSql:
+  enabled: true
+  connectionName: collector-project-stg:europe-west1:collector-db
 
 envFrom:
   - secretRef:
@@ -17,11 +23,11 @@ envFrom:
 
 env:
   PORT: "3000"
-  KEYCLOAK_ISSUER: "https://keycloak.34.77.121.221.sslip.io/realms/collector-shop"
+  KEYCLOAK_ISSUER: "https://keycloak-stg.35.195.109.118.sslip.io/realms/collector-shop"
   KEYCLOAK_JWKS_URL: "http://keycloak:8080/realms/collector-shop/protocol/openid-connect/certs"
-  CORS_ORIGIN: "https://shop.34.77.121.221.sslip.io"
+  CORS_ORIGIN: "https://shop-stg.35.195.109.118.sslip.io"
 
 ingress:
   enabled: true
-  host: api.34.77.121.221.sslip.io
+  host: api-stg.35.195.109.118.sslip.io
   clusterIssuer: letsencrypt-prod

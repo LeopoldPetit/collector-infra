@@ -1,0 +1,147 @@
+{{- $realm := required "realm is required" .Values.realm | fromJson }}
+{{- if hasKey $realm "Error" }}
+{{- fail "realm must contain valid JSON" }}
+{{- end }}
+{{- $frontendUrl := required "frontendUrl is required" .Values.frontendUrl }}
+{{- $host := required "host is required" .Values.host }}
+{{- $connection := required "cloudSqlConnectionName is required" .Values.cloudSqlConnectionName }}
+{{- $frontendFound := false }}
+{{- range $realm.clients }}
+  {{- if eq .clientId "collector-frontend" }}
+    {{- $_ := set . "redirectUris" (list (printf "%s/*" $frontendUrl)) }}
+    {{- $_ := set . "webOrigins" (list $frontendUrl) }}
+    {{- $frontendFound = true }}
+  {{- end }}
+{{- end }}
+{{- if not $frontendFound }}
+{{- fail "realm must contain the collector-frontend client" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+data:
+  collector-shop-realm.json: |
+{{ toPrettyJson $realm | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+      annotations:
+        checksum/realm: {{ toJson $realm | sha256sum }}
+    spec:
+      serviceAccountName: cloud-sql
+      initContainers:
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.1
+          restartPolicy: Always
+          args: ["--structured-logs", "--port=5432", "--run-connection-test", "--health-check", "--http-address=0.0.0.0", "--http-port=9090", {{ $connection | quote }}]
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: 9090
+            periodSeconds: 1
+            failureThreshold: 60
+          securityContext:
+            runAsNonRoot: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:24.0
+          args: ["start-dev", "--import-realm"]
+          env:
+            - name: KEYCLOAK_ADMIN
+              value: admin
+            - name: KEYCLOAK_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_ADMIN_PASSWORD
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL
+              value: jdbc:postgresql://127.0.0.1:5432/keycloak
+            - name: KC_DB_USERNAME
+              value: keycloak
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KC_DB_PASSWORD
+            - name: KEYCLOAK_CATALOG_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_CATALOG_CLIENT_SECRET
+            - name: KEYCLOAK_SELLER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_SELLER_PASSWORD
+            - name: KEYCLOAK_BUYER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: deps-secrets
+                  key: KEYCLOAK_BUYER_PASSWORD
+            - name: KC_HOSTNAME
+              value: {{ $host | quote }}
+            - name: KC_HOSTNAME_STRICT
+              value: "true"
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  selector:
+    app: keycloak
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: keycloak-tls
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port:
+                  number: 8080

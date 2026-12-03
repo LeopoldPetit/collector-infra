@@ -27,6 +27,9 @@ on:
       service-account:
         type: string
         default: ""
+      deploy-service-account:
+        type: string
+        default: ""
       dockerfile:
         type: string
         default: "Dockerfile"
@@ -263,6 +266,8 @@ jobs:
       PUBLISH: ${{ inputs.push-image && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       IMAGE: ${{ inputs.gcp-region }}-docker.pkg.dev/${{ inputs.gcp-project-id }}/${{ inputs.artifact-repository }}/${{ inputs.image-name }}
       LOCAL_IMAGE: collector-ci:${{ github.sha }}
+    outputs:
+      digest: ${{ steps.published-digest.outputs.digest }}
     steps:
       - name: Publication désactivée pour ce run
         if: env.PUBLISH != 'true'
@@ -313,6 +318,58 @@ jobs:
       - name: Tag staging
         if: env.PUBLISH == 'true'
         run: gcloud artifacts docker tags add "$IMAGE:${{ github.sha }}" "$IMAGE:staging"
+
+      - name: Résoudre le digest publié
+        if: env.PUBLISH == 'true'
+        id: published-digest
+        run: |
+          DIGEST=$(gcloud artifacts docker images describe "$IMAGE:${{ github.sha }}" --format='value(image_summary.digest)')
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Digest de l'image publiée invalide"
+            exit 1
+          fi
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+  deploy-staging:
+    name: Déploiement staging
+    needs: publish
+    if: inputs.push-image && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Vérifier l'identité de déploiement
+        env:
+          DEPLOY_SERVICE_ACCOUNT: ${{ inputs.deploy-service-account }}
+        run: |
+          if [ -z "$DEPLOY_SERVICE_ACCOUNT" ]; then
+            echo "::error::Compte de service de déploiement staging non configuré"
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: LeopoldPetit/collector-infra
+          ref: main
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ inputs.workload-identity-provider }}
+          service_account: ${{ inputs.deploy-service-account }}
+
+      - uses: google-github-actions/get-gke-credentials@64bc7249bbcf78056bb92f14d3cedc2da193946c # v2
+        with:
+          cluster_name: projects/collector-project-prod/locations/europe-west1-b/clusters/collector-cluster
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+
+      - name: Soumettre le déploiement staging
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: bash scripts/deploy-service.sh staging "$IMAGE_NAME" "$DIGEST"
 
   build-scan:
     name: Synthèse build, scan et publication
