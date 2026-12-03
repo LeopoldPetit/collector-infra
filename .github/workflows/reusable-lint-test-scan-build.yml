@@ -115,7 +115,7 @@ jobs:
       - name: Configurer Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Build amd64 local
+      - name: Construire l’image amd64
         env:
           BUILD_ARGS: ${{ inputs.build-args }}
         run: |
@@ -154,28 +154,11 @@ jobs:
         if: env.PUBLISH == 'true'
         run: gcloud auth configure-docker "${{ inputs.gcp-region }}-docker.pkg.dev" --quiet
 
-      - name: Configurer QEMU
+      - name: Publier l’image scannée
         if: env.PUBLISH == 'true'
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-
-      - name: Publier amd64 et arm64
-        if: env.PUBLISH == 'true'
-        env:
-          BUILD_ARGS: ${{ inputs.build-args }}
         run: |
-          ARGS=()
-          while IFS= read -r arg; do
-            if [ -n "$arg" ]; then ARGS+=(--build-arg "$arg"); fi
-          done <<< "$BUILD_ARGS"
-          docker buildx build \
-            "${ARGS[@]}" \
-            --platform linux/amd64,linux/arm64 \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
-            -f "${{ inputs.working-directory }}/${{ inputs.dockerfile }}" \
-            -t "$IMAGE:${{ github.sha }}" \
-            --push \
-            "${{ inputs.working-directory }}"
+          docker tag "$LOCAL_IMAGE" "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:${{ github.sha }}"
 
       - name: Tag staging
         if: env.PUBLISH == 'true'
